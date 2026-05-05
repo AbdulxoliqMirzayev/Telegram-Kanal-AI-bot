@@ -1,1 +1,1 @@
-__all__ = ["dedup", "formatter", "translator"]
+__all__ = ["dedup", "formatter", "image_generator", "translator"]

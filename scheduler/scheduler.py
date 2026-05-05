@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytz
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -10,22 +11,31 @@ from telegram import Bot
 from telegram.constants import ParseMode
 from telegram.error import Forbidden, TelegramError
 
-from config import CHANNEL_IDS, POST_SCHEDULE, TIMEZONE
+from config import (
+    CHANNEL_IDS,
+    POST_SCHEDULE,
+    REQUIRE_IMAGE_FOR_POSTS,
+    TIMEZONE,
+    build_default_post_schedule,
+)
 from database.db import cleanup_old_records, get_today_post_override
-from processor import dedup, formatter, translator
+from models import NewsArticle, TranslatedNews
+from processor import dedup, formatter, image_generator, translator
 from scrapers import telegram_scraper, web_scraper
 
 logger = logging.getLogger(__name__)
 ACTIVE_POST_SCHEDULE = list(POST_SCHEDULE)
 
 SOURCE_LABELS = {
-    "web": "🌐 Web sahifalar",
+    "literacy": "📘 Moliyaviy savodxonlik",
+    "web_news": "🌐 Web yangilik",
     "telegram": "📣 Telegram kanallar",
 }
 
 
 async def run_post_job(post_type: str, bot: Bot | None = None) -> bool:
     started_at = datetime.now().isoformat(timespec="seconds")
+    news: NewsArticle | None = None
     try:
         logger.info("Post attempt started timestamp=%s source_type=%s", started_at, post_type)
         news = await _select_news_with_fallback(post_type)
@@ -45,11 +55,21 @@ async def run_post_job(post_type: str, bot: Bot | None = None) -> bool:
             return False
 
         translated = await translator.translate(news)
+        has_image = await image_generator.ensure_post_image(news, translated)
+        if REQUIRE_IMAGE_FOR_POSTS and not has_image:
+            logger.warning(
+                "Post attempt skipped timestamp=%s source=%s topic=%s reason=image_required title=%s",
+                started_at,
+                news.source,
+                news.topic,
+                news.title_en[:80],
+            )
+            return False
         formatted = formatter.format_post(translated, news)
         if bot is None:
             raise RuntimeError("Telegram bot instance is not available for posting.")
 
-        sent_channels = await _send_to_channels(bot, formatted, news.image_url)
+        sent_channels = await _send_to_channels(bot, formatted, news, translated)
         if not sent_channels:
             logger.warning(
                 "Post attempt failed timestamp=%s source_type=%s reason=no_target_channel_sent",
@@ -86,27 +106,43 @@ async def run_post_job(post_type: str, bot: Bot | None = None) -> bool:
             exc_info=True,
         )
         return False
+    finally:
+        if news is not None:
+            _cleanup_local_media(news)
 
 
 async def _select_news_with_fallback(post_type: str):
-    if post_type == "web":
-        return await web_scraper.fetch_latest()
+    normalized_type = _normalize_post_type(post_type)
+    if normalized_type == "literacy":
+        return await web_scraper.fetch_latest("literacy")
+
+    if normalized_type == "web_news":
+        news = await web_scraper.fetch_latest("web_news")
+        if news:
+            return news
+        logger.warning("Web news source yielded no usable news. Falling back to Telegram sources.")
+        return await telegram_scraper.fetch_latest()
 
     telegram_news = await telegram_scraper.fetch_latest()
     if telegram_news:
         return telegram_news
 
     logger.warning(
-        "Telegram source yielded no usable news. Falling back to web sources for this slot."
+        "Telegram source yielded no usable news. Falling back to web news sources for this slot."
     )
-    return await web_scraper.fetch_latest()
+    return await web_scraper.fetch_latest("web_news")
 
 
-async def _send_to_channels(bot: Bot, text: str, image_url: str = "") -> list[str]:
+async def _send_to_channels(
+    bot: Bot,
+    text: str,
+    news: NewsArticle,
+    translated: TranslatedNews,
+) -> list[str]:
     sent_channels: list[str] = []
     for channel_id in CHANNEL_IDS:
         try:
-            await _send_single_channel_post(bot, channel_id, text, image_url)
+            await _send_single_channel_post(bot, channel_id, text, news, translated)
             sent_channels.append(channel_id)
         except Forbidden as exc:
             logger.warning(
@@ -127,9 +163,13 @@ async def _send_single_channel_post(
     bot: Bot,
     channel_id: str,
     text: str,
-    image_url: str = "",
+    news: NewsArticle,
+    translated: TranslatedNews,
 ) -> None:
-    if not image_url:
+    media_type, media_value, is_local = _post_media(news)
+    if not media_type or not media_value:
+        if REQUIRE_IMAGE_FOR_POSTS:
+            raise RuntimeError("Image is required but no usable post media is attached.")
         await bot.send_message(
             chat_id=channel_id,
             text=text,
@@ -139,26 +179,42 @@ async def _send_single_channel_post(
         return
 
     try:
-        if len(text) <= 1024:
-            await bot.send_photo(
-                chat_id=channel_id,
-                photo=image_url,
-                caption=text,
-                parse_mode=ParseMode.HTML,
-            )
-        else:
-            await bot.send_photo(chat_id=channel_id, photo=image_url)
-            await bot.send_message(
-                chat_id=channel_id,
-                text=text,
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True,
-            )
+        await _send_media_post(
+            bot=bot,
+            channel_id=channel_id,
+            text=text,
+            media_type=media_type,
+            media_value=media_value,
+            is_local=is_local,
+        )
     except TelegramError as exc:
+        if REQUIRE_IMAGE_FOR_POSTS:
+            logger.warning(
+                "Media delivery failed channel=%s media_type=%s media=%s error=%s. Trying generated image fallback.",
+                channel_id,
+                media_type,
+                media_value,
+                exc,
+            )
+            if await image_generator.ensure_post_image(news, translated, force_generated=True):
+                fallback_media = _post_media(news)
+                if fallback_media[0] and fallback_media[1]:
+                    await _send_media_post(
+                        bot=bot,
+                        channel_id=channel_id,
+                        text=text,
+                        media_type=fallback_media[0],
+                        media_value=fallback_media[1],
+                        is_local=fallback_media[2],
+                    )
+                    return
+            raise
+
         logger.warning(
-            "Image delivery failed channel=%s image_url=%s error=%s. Falling back to text-only post.",
+            "Media delivery failed channel=%s media_type=%s media=%s error=%s. Falling back to text-only post.",
             channel_id,
-            image_url,
+            media_type,
+            media_value,
             exc,
         )
         await bot.send_message(
@@ -167,6 +223,115 @@ async def _send_single_channel_post(
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
         )
+
+
+async def _send_media_post(
+    *,
+    bot: Bot,
+    channel_id: str,
+    text: str,
+    media_type: str,
+    media_value: str,
+    is_local: bool,
+) -> None:
+    caption = text if len(text) <= 1024 else None
+    await _send_media(
+        bot=bot,
+        channel_id=channel_id,
+        media_type=media_type,
+        media_value=media_value,
+        is_local=is_local,
+        caption=caption,
+    )
+    if caption is None:
+        await bot.send_message(
+            chat_id=channel_id,
+            text=text,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+
+
+async def _send_media(
+    *,
+    bot: Bot,
+    channel_id: str,
+    media_type: str,
+    media_value: str,
+    is_local: bool,
+    caption: str | None,
+) -> None:
+    kwargs = {
+        "chat_id": channel_id,
+        "caption": caption,
+        "parse_mode": ParseMode.HTML if caption else None,
+    }
+    if is_local:
+        path = Path(media_value)
+        with path.open("rb") as media_file:
+            if media_type == "video":
+                await bot.send_video(video=media_file, **kwargs)
+            else:
+                await bot.send_photo(photo=media_file, **kwargs)
+        return
+
+    if media_type == "video":
+        await bot.send_video(video=media_value, **kwargs)
+    else:
+        await bot.send_photo(photo=media_value, **kwargs)
+
+
+def _post_media(news: NewsArticle) -> tuple[str, str, bool]:
+    if news.media_path:
+        media_type = news.media_type or _media_type_from_path(news.media_path)
+        if media_type in {"photo", "video"} and Path(news.media_path).exists():
+            return media_type, news.media_path, True
+
+    if news.media_type == "photo" and news.image_url:
+        return "photo", news.image_url, False
+    if news.image_url:
+        return "photo", news.image_url, False
+    if REQUIRE_IMAGE_FOR_POSTS:
+        return "", "", False
+    if news.media_type == "video" and news.video_url:
+        return "video", news.video_url, False
+    if news.video_url:
+        return "video", news.video_url, False
+    return "", "", False
+
+
+def _media_type_from_path(path: str) -> str:
+    suffix = Path(path).suffix.lower()
+    if suffix in {".mp4", ".mov", ".m4v", ".webm"}:
+        return "video"
+    if suffix in {".jpg", ".jpeg", ".png", ".webp"}:
+        return "photo"
+    return "photo"
+
+
+def _cleanup_local_media(news: NewsArticle) -> None:
+    if not news.media_path:
+        return
+    try:
+        Path(news.media_path).unlink(missing_ok=True)
+    except OSError as exc:
+        logger.debug("Local media cleanup skipped path=%s error=%s", news.media_path, exc)
+
+
+def _normalize_post_type(post_type: str) -> str:
+    normalized = post_type.strip().lower().replace("-", "_")
+    aliases = {
+        "web": "literacy",
+        "lesson": "literacy",
+        "literacy": "literacy",
+        "financial_literacy": "literacy",
+        "web_news": "web_news",
+        "news_web": "web_news",
+        "news": "web_news",
+        "telegram": "telegram",
+        "tg": "telegram",
+    }
+    return aliases.get(normalized, "telegram")
 
 
 async def cleanup_job() -> None:
@@ -228,20 +393,7 @@ async def apply_today_schedule_override(
 def generate_post_schedule(count: int) -> list[tuple[str, str]]:
     if count < 1 or count > 24:
         raise ValueError("Post count must be between 1 and 24.")
-    start_minutes = 8 * 60 + 8
-    end_minutes = 21 * 60 + 21
-    if count == 1:
-        minutes = [start_minutes]
-    else:
-        step = (end_minutes - start_minutes) / (count - 1)
-        minutes = [round(start_minutes + step * index) for index in range(count)]
-    schedule: list[tuple[str, str]] = []
-    for index, minute_value in enumerate(minutes):
-        hour = minute_value // 60
-        minute = minute_value % 60
-        post_type = "web" if index % 2 == 0 else "telegram"
-        schedule.append((f"{hour:02d}:{minute:02d}", post_type))
-    return schedule
+    return build_default_post_schedule(count)
 
 
 def next_scheduled_post(now: datetime | None = None) -> tuple[str, str]:
@@ -271,8 +423,10 @@ def format_schedule_message() -> str:
         [
             "",
             f"✅ Bugungi reja: {len(ACTIVE_POST_SCHEDULE)} ta post",
-            "🔁 Har slotda eng oxirgi mos yangilik olinadi",
-            "🚫 Duplicate va forex/valyuta kursi mavzulari bloklanadi",
+            "🔁 Default: ertalab/kechqurun savodxonlik, 1 web news, qolganlari Telegram news",
+            "🖼 Rasm har bir post uchun majburiy; source rasm bo'lmasa OpenAI tabiiy foto yaratadi",
+            "📌 Savodxonlik postlarida xulosa, news postlarda bozor ta'siri yoziladi",
+            "🚫 Duplicate va trading signal/forex mavzulari bloklanadi",
         ]
     )
     return "\n".join(lines)

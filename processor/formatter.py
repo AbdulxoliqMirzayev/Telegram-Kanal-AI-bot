@@ -3,7 +3,90 @@ from __future__ import annotations
 import html
 from models import NewsArticle, TranslatedNews
 
-ALLOWED_TOPICS = {
+LITERACY_TOPIC_KEYWORDS = {
+    "asoslar": [
+        "financial literacy",
+        "personal finance",
+        "money basics",
+        "money management",
+        "financial education",
+        "financial capability",
+        "income",
+        "expenses",
+        "cash flow",
+        "needs and wants",
+        "net worth",
+    ],
+    "byudjet": [
+        "budget",
+        "budgeting",
+        "spending plan",
+        "track spending",
+        "expenses",
+        "monthly spending",
+        "50/30/20",
+    ],
+    "jamgarma": [
+        "saving",
+        "savings",
+        "save money",
+        "emergency fund",
+        "rainy day fund",
+        "compound interest",
+        "interest",
+        "savings account",
+    ],
+    "kredit": [
+        "credit",
+        "credit score",
+        "credit report",
+        "credit card",
+        "fico",
+        "borrow",
+        "loan",
+    ],
+    "qarz": [
+        "debt",
+        "debt payoff",
+        "debt management",
+        "student loan",
+        "mortgage",
+        "auto loan",
+        "interest rate",
+    ],
+    "investitsiya": [
+        "investing",
+        "investment",
+        "investor",
+        "stocks",
+        "bonds",
+        "mutual fund",
+        "etf",
+        "portfolio",
+        "diversification",
+        "risk tolerance",
+    ],
+    "sugurta": ["insurance", "coverage", "deductible", "premium", "policy"],
+    "pensiya": [
+        "retirement",
+        "retirement plan",
+        "401(k)",
+        "ira",
+        "pension",
+        "long-term goals",
+    ],
+    "soliq": ["tax", "taxes", "tax return", "withholding", "irs"],
+    "xavf": [
+        "risk",
+        "scam",
+        "fraud",
+        "identity theft",
+        "consumer protection",
+        "protect your money",
+    ],
+}
+
+NEWS_TOPIC_KEYWORDS = {
     "crypto": [
         "bitcoin",
         "ethereum",
@@ -13,59 +96,28 @@ ALLOWED_TOPICS = {
         "blockchain",
         "binance",
         "coinbase",
-        "defi",
-        "nft",
-        "altcoin",
-        "usdt",
-        "solana",
+        "крипто",
+        "биткоин",
+        "kripto",
     ],
     "aksiya": [
-        "company",
-        "companies",
-        "corporate",
         "stock",
         "stocks",
         "shares",
-        "share price",
         "equity",
         "nasdaq",
         "s&p",
         "dow jones",
-        "ipo",
-        "dividend",
         "earnings",
         "revenue",
         "profit",
-        "quarterly results",
-        "guidance",
-        "buyback",
-        "shareholder",
-        "market value",
+        "ipo",
         "market cap",
-        "tesla",
-        "apple",
-        "nvidia",
-        "microsoft",
-        "amazon",
-        "google",
-        "alphabet",
-        "meta",
-        "netflix",
-        "berkshire",
-        "jpmorgan",
-        "goldman sachs",
-        "morgan stanley",
-        "exxon",
-        "chevron",
-    ],
-    "trump": [
-        "trump",
-        "donald trump",
-        "white house",
-        "tariff",
-        "trade war",
-        "executive order",
-        "maga",
+        "акции",
+        "акция",
+        "рынок акций",
+        "aksiy",
+        "birja",
     ],
     "dollar": [
         "dollar",
@@ -76,23 +128,53 @@ ALLOWED_TOPICS = {
         "inflation",
         "cpi",
         "monetary policy",
-        "jerome powell",
+        "ставк",
+        "инфляц",
+        "фрс",
+        "доллар",
+        "foiz stavk",
+        "inflyats",
     ],
     "iqtisodiyot": [
         "economy",
+        "economic",
+        "finance",
+        "financial",
+        "bank",
+        "banking",
+        "investment",
+        "investor",
         "gdp",
         "recession",
-        "economic",
+        "growth",
         "trade",
+        "tariff",
         "unemployment",
         "jobs report",
-        "growth",
         "imf",
         "world bank",
+        "эконом",
+        "финанс",
+        "банк",
+        "инвест",
+        "бирж",
+        "облигац",
+        "рубл",
+        "рецесс",
+        "торгов",
+        "iqtisod",
+        "moliya",
+        "bank",
+        "invest",
+        "savdo",
     ],
-    "neft": ["oil", "opec", "crude", "brent", "energy", "gas price"],
-    "oltin": ["gold", "silver", "commodity", "xau"],
+    "neft": ["oil", "opec", "crude", "brent", "energy", "gas price", "нефть", "opec", "neft"],
+    "oltin": ["gold", "silver", "commodity", "xau", "золото", "oltin"],
 }
+
+ALLOWED_TOPICS = {**LITERACY_TOPIC_KEYWORDS, **NEWS_TOPIC_KEYWORDS}
+LITERACY_TOPICS = set(LITERACY_TOPIC_KEYWORDS)
+NEWS_TOPICS = set(NEWS_TOPIC_KEYWORDS)
 
 BANNED_KEYWORDS = [
     "forex",
@@ -119,22 +201,44 @@ BANNED_KEYWORDS = [
     "mt5",
     "leverage",
     "broker",
+    "trading signal",
+    "price prediction",
+    "casino",
+    "gambling",
 ]
 
 HASHTAG_MAP = {
-    "crypto": "#crypto #bitcoin #kripto",
-    "aksiya": "#aksiya #stocks #birja",
-    "trump": "#trump #siyosat #iqtisodiyot",
-    "dollar": "#dollar #fed",
-    "iqtisodiyot": "#iqtisodiyot #economy #moliya",
-    "neft": "#neft #opec #energetika",
-    "oltin": "#oltin #gold #tovarlar",
+    "asoslar": "#moliyaviy_savodxonlik #moliya",
+    "byudjet": "#byudjet #pul_boshqaruvi",
+    "jamgarma": "#jamgarma #moliya",
+    "kredit": "#kredit #moliyaviy_savodxonlik",
+    "qarz": "#qarz #pul_boshqaruvi",
+    "investitsiya": "#investitsiya #moliya",
+    "sugurta": "#sugurta #moliya",
+    "pensiya": "#pensiya #kelajak_reja",
+    "soliq": "#soliq #moliya",
+    "xavf": "#xavfsizlik #moliya",
+    "crypto": "#crypto #kripto #moliya",
+    "aksiya": "#aksiya #birja #moliya",
+    "dollar": "#dollar #fed #moliya",
+    "iqtisodiyot": "#iqtisodiyot #moliya",
+    "neft": "#neft #energetika",
+    "oltin": "#oltin #moliya",
 }
 
 FLAG_MAP = {
+    "asoslar": "📘",
+    "byudjet": "🧾",
+    "jamgarma": "💰",
+    "kredit": "💳",
+    "qarz": "📉",
+    "investitsiya": "📈",
+    "sugurta": "🛡",
+    "pensiya": "🌱",
+    "soliq": "🧮",
+    "xavf": "🔐",
     "crypto": "🪙",
     "aksiya": "📈",
-    "trump": "🇺🇸",
     "dollar": "💵",
     "iqtisodiyot": "🌐",
     "neft": "🛢",
@@ -142,50 +246,122 @@ FLAG_MAP = {
 }
 
 LABEL_MAP = {
+    "asoslar": "Moliyaviy savodxonlik: asoslar",
+    "byudjet": "Moliyaviy savodxonlik: byudjet",
+    "jamgarma": "Moliyaviy savodxonlik: jamg'arma",
+    "kredit": "Moliyaviy savodxonlik: kredit",
+    "qarz": "Moliyaviy savodxonlik: qarz",
+    "investitsiya": "Moliyaviy savodxonlik: investitsiya",
+    "sugurta": "Moliyaviy savodxonlik: sug'urta",
+    "pensiya": "Moliyaviy savodxonlik: pensiya",
+    "soliq": "Moliyaviy savodxonlik: soliq",
+    "xavf": "Moliyaviy savodxonlik: xavfsizlik",
     "crypto": "Kripto yangilik",
     "aksiya": "Aksiya bozori",
-    "trump": "Tramp yangiligi",
-    "dollar": "Dollar &amp; Fed",
+    "dollar": "Dollar va Fed",
     "iqtisodiyot": "Iqtisodiy yangilik",
-    "neft": "Neft &amp; Energetika",
-    "oltin": "Oltin &amp; Tovarlar",
+    "neft": "Neft va energetika",
+    "oltin": "Oltin va tovarlar",
 }
+
+NEWS_MARKET_IMPACT_MAP = {
+    "crypto": "Kripto aktivlarda risk ishtahasi va qisqa muddatli kayfiyat o'zgarishi mumkin.",
+    "aksiya": "Aksiya bozorida investor kayfiyati va sektorlar bo'yicha harakat kuchayishi mumkin.",
+    "dollar": "Dollar, obligatsiyalar va foiz stavkalari bo'yicha kutilmalarga ta'sir qilishi mumkin.",
+    "iqtisodiyot": "Bozor ishtirokchilari iqtisodiy o'sish va risklarni qayta baholashi mumkin.",
+    "neft": "Energetika sektori va inflyatsiya kutilmalariga qisqa muddatli ta'sir qilishi mumkin.",
+    "oltin": "Himoya aktivlariga talab va riskdan qochish kayfiyatiga ta'sir qilishi mumkin.",
+}
+
+LITERACY_CONCLUSION_MAP = {
+    "asoslar": "Pulni boshqarishda asosiy qoida - daromad, xarajat va maqsadlarni aniq ko'rib borish.",
+    "byudjet": "Oddiy byudjet odati xarajatni nazorat qilish va ortiqcha sarfni kamaytirishga yordam beradi.",
+    "jamgarma": "Kichik bo'lsa ham muntazam jamg'arish moliyaviy xavfsizlikni kuchaytiradi.",
+    "kredit": "Kreditni olishdan oldin to'lov qobiliyati va foiz xarajatini aniq hisoblash kerak.",
+    "qarz": "Qarzlar reja bilan yopilsa, shaxsiy moliyaviy bosim kamayadi.",
+    "investitsiya": "Investitsiyada shoshilmaslik, diversifikatsiya va uzoq muddatli reja muhim.",
+    "sugurta": "Sug'urta kutilmagan xarajatlarda moliyaviy himoya beradi.",
+    "pensiya": "Pensiya rejasi qancha erta boshlansa, uzoq muddatli natija shuncha barqaror bo'ladi.",
+    "soliq": "Soliq majburiyatlarini oldindan bilish pul oqimini to'g'ri rejalashga yordam beradi.",
+    "xavf": "Shubhali takliflarni tekshirish va shaxsiy ma'lumotni himoya qilish pulni asrashning muhim qismidir.",
+}
+
+DEFAULT_NEWS_MARKET_IMPACT = (
+    "Bozor kayfiyati va risklarga munosabat qisqa muddatda o'zgarishi mumkin."
+)
+DEFAULT_LITERACY_CONCLUSION = "Asosiy maqsad - pulni ongli boshqarish va moliyaviy qarorlarni reja bilan qabul qilish."
 
 
 def detect_topics(text: str) -> list[str]:
+    return _detect_topics(text, ALLOWED_TOPICS)
+
+
+def detect_literacy_topics(text: str) -> list[str]:
+    return _detect_topics(text, LITERACY_TOPIC_KEYWORDS)
+
+
+def detect_news_topics(text: str) -> list[str]:
+    return _detect_topics(text, NEWS_TOPIC_KEYWORDS)
+
+
+def _detect_topics(text: str, keyword_map: dict[str, list[str]]) -> list[str]:
     haystack = text.lower()
-    if any(keyword in haystack for keyword in BANNED_KEYWORDS):
+    if contains_banned_keywords(text):
         return []
 
     matched: list[str] = []
-    for topic, keywords in ALLOWED_TOPICS.items():
+    for topic, keywords in keyword_map.items():
         if any(keyword in haystack for keyword in keywords):
             matched.append(topic)
     return matched
 
 
+def contains_banned_keywords(text: str) -> bool:
+    haystack = text.lower()
+    return any(keyword in haystack for keyword in BANNED_KEYWORDS)
+
+
 def primary_topic(topics: list[str]) -> str:
-    return topics[0] if topics else "iqtisodiyot"
+    if not topics:
+        return "iqtisodiyot"
+    if topics[0] == "asoslar" and len(topics) > 1:
+        return topics[1]
+    return topics[0]
 
 
 def format_post(translated: TranslatedNews, news: NewsArticle) -> str:
-    topic = primary_topic(news.topics or [news.topic])
-    flag = FLAG_MAP.get(topic, "🌐")
-    label = LABEL_MAP.get(topic, "Iqtisodiy yangilik")
-    hashtags = _hashtags(news.topics or [topic])
+    topics = news.topics or ([news.topic] if news.topic else [])
+    if news.source_type == "literacy" and not topics:
+        topics = ["asoslar"]
+    topic = primary_topic(topics)
+    flag = FLAG_MAP.get(topic, "📘")
+    label = html.escape(LABEL_MAP.get(topic, "Moliyaviy yangilik"))
+    hashtags = _hashtags(topics or [topic])
 
     title = html.escape(_single_line(translated.title))
-    body = html.escape(_limit_sentences(translated.body, max_sentences=5))
-    summary = html.escape(_limit_sentences(translated.summary, max_sentences=2))
+    ending_label, ending_text = _post_ending(translated, news, topic)
+    ending_text = html.escape(ending_text)
 
-    post = (
-        f"{flag} <b>{label}</b>\n\n"
-        f"<b>{title}</b>\n\n"
-        f"{body}\n\n"
-        f"📌 <b>Xulosa:</b> {summary}\n\n"
-        f"{hashtags}"
-    )
-    return _truncate_post(post)
+    for body_limit, sentence_limit in (
+        (700, 3),
+        (500, 2),
+        (360, 2),
+    ):
+        body = html.escape(
+            _clean_body(translated.body or translated.summary, body_limit, sentence_limit)
+        )
+        post = _build_post(
+            flag=flag,
+            label=label,
+            title=title,
+            body=body,
+            hashtags=hashtags,
+            ending_label=ending_label,
+            ending_text=ending_text,
+        )
+        if len(post) <= 1000:
+            return post
+    return post
 
 
 def _hashtags(topics: list[str]) -> str:
@@ -196,26 +372,102 @@ def _hashtags(topics: list[str]) -> str:
             if tag not in seen:
                 tags.append(tag)
                 seen.add(tag)
-    return " ".join(tags) or "#iqtisodiyot #moliya"
+    return " ".join(tags) or "#moliyaviy_savodxonlik #moliya"
 
 
 def _single_line(value: str) -> str:
     return " ".join(value.split()).strip()
 
 
-def _limit_sentences(value: str, max_sentences: int) -> str:
-    text = " ".join(value.split()).strip()
-    if not text:
-        return ""
-    sentences = [part.strip() for part in text.replace("!", ".").replace("?", ".").split(".")]
-    compact = [sentence for sentence in sentences if sentence]
-    if len(compact) <= max_sentences:
+def _clean_body(value: str, max_length: int = 620, max_sentences: int = 3) -> str:
+    text = " ".join((value or "").split()).strip()
+    sentences = _split_sentences(text)
+    if sentences:
+        text = " ".join(sentences[:max_sentences])
+    if len(text) <= max_length:
         return text
-    return ". ".join(compact[:max_sentences]) + "."
+    return text[:max_length].rsplit(" ", maxsplit=1)[0].rstrip() + "..."
 
 
-def _truncate_post(post: str, max_length: int = 4096) -> str:
-    if len(post) <= max_length:
-        return post
-    suffix = "\n\n..."
-    return post[: max_length - len(suffix)].rstrip() + suffix
+def _post_ending(translated: TranslatedNews, news: NewsArticle, topic: str) -> tuple[str, str]:
+    if news.source_type == "literacy":
+        conclusion = _clean_conclusion(translated.summary)
+        if not conclusion:
+            conclusion = LITERACY_CONCLUSION_MAP.get(topic, DEFAULT_LITERACY_CONCLUSION)
+        return "Xulosa", conclusion
+    return "Bozorga ta'siri", _market_impact(translated, topic)
+
+
+def _market_impact(translated: TranslatedNews, topic: str) -> str:
+    cleaned = _clean_market_impact(getattr(translated, "market_impact", ""))
+    if cleaned:
+        return cleaned
+    return NEWS_MARKET_IMPACT_MAP.get(topic, DEFAULT_NEWS_MARKET_IMPACT)
+
+
+def _clean_conclusion(value: str) -> str:
+    text = _clean_body(value, max_length=180, max_sentences=1)
+    for prefix in ("xulosa:", "qisqa xulosa:"):
+        if text.lower().startswith(prefix):
+            text = text[len(prefix):].strip()
+            break
+    if len(text) < 12:
+        return ""
+    if text[-1] not in ".!?":
+        text += "."
+    return text
+
+
+def _clean_market_impact(value: str) -> str:
+    text = _clean_body(value, max_length=180, max_sentences=1)
+    for prefix in (
+        "bozorga ta'siri:",
+        "bozor ta'siri:",
+        "bozor holatiga ta'siri:",
+        "ta'siri:",
+    ):
+        if text.lower().startswith(prefix):
+            text = text[len(prefix):].strip()
+            break
+    if len(text) < 12:
+        return ""
+    if text[-1] not in ".!?":
+        text += "."
+    return text
+
+
+def _split_sentences(text: str) -> list[str]:
+    if not text:
+        return []
+    parts: list[str] = []
+    sentence = ""
+    for char in text:
+        sentence += char
+        if char in ".!?":
+            cleaned = sentence.strip()
+            if cleaned:
+                parts.append(cleaned)
+            sentence = ""
+    tail = sentence.strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _build_post(
+    *,
+    flag: str,
+    label: str,
+    title: str,
+    body: str,
+    hashtags: str,
+    ending_label: str,
+    ending_text: str,
+) -> str:
+    return (
+        f"{flag} <b>{label}</b>\n\n"
+        f"<b>{title}</b>\n\n"
+        f"{body}\n\n"
+        f"{hashtags}\n\n"
+        f"📌 <b>{ending_label}:</b> {ending_text}"
+    ).strip()

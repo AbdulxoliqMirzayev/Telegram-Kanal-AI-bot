@@ -66,9 +66,16 @@ Admin commands:
 /status
 /schedule
 /session
-/test web
+/test literacy
+/test news
 /test telegram
 ```
+
+Production content defaults:
+
+- `REQUIRE_IMAGE_FOR_POSTS=true` keeps the public channel from posting text-only updates.
+- `GENERATE_IMAGE_IF_MISSING=true` and `OPENAI_API_KEY` are needed when source pages or Telegram posts do not provide a usable image.
+- Financial literacy posts end with `Xulosa`; news posts end with `Bozorga ta'siri`.
 
 ## Security
 

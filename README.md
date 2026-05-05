@@ -1,22 +1,26 @@
-# Telegram Auto-Post Bot
+# Telegram Financial News Auto-Post Bot
 
-Production-ready async Telegram bot for Uzbek financial and economic news. It posts 8 times per day to a Telegram channel, using both web sources and public Telegram channels.
+Async Telegram bot for short Uzbek financial posts. By default it posts 5 times per day: 2 financial literacy lessons, 1 web-sourced financial news item, and 2 latest Telegram-channel news items.
 
 ## Features
 
-- 8 fixed daily posts in `Asia/Tashkent`: `08:08`, `10:10`, `12:12`, `13:13`, `15:15`, `17:17`, `19:19`, `21:21`
-- Web scraping with `httpx` and `BeautifulSoup4`
+- 5 default daily posts in `Asia/Tashkent`, configurable with `DAILY_POST_COUNT`
+- Separate web sources for financial literacy and regular financial/economic news
 - Public Telegram channel scraping without login code by default
 - Optional Telethon session mode with `USE_TELETHON=true`
+- Photo/video posting when a source post contains media
+- Image is required by default for every post; OpenAI generates a natural photorealistic image when source media is missing
+- Financial literacy posts end with a short conclusion; news posts end with a short market-impact note
+- Telegram posts do not show source links in the public channel post
 - Topic filtering before translation to reduce API usage
 - SQLite deduplication with 30-day cleanup
-- OpenAI translation via `gpt-4o-mini` when `OPENAI_API_KEY` is set
+- Faithful OpenAI translation via `gpt-4o-mini` when `OPENAI_API_KEY` is set
 - Google Translate fallback via `deep-translator`
 - Button menu with `/start` or `/menu`
 - `/status` command for today's count and next scheduled post
 - `/schedule` command for the full visual posting schedule
 - `/session` command for Telegram source mode diagnostics
-- `/test web` or `/test telegram` admin-only command
+- `/test literacy`, `/test news`, or `/test telegram` admin-only command
 - Railway Docker deploy with persistent `/app/data` volume
 
 ## Environment
@@ -32,15 +36,21 @@ Required variables:
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_CHANNEL_ID` or `TELEGRAM_CHANNEL_IDS`
 - `ADMIN_USER_IDS`
+- `OPENAI_API_KEY` for the default required fallback image generation
 
 Source variables:
 
-- `TELEGRAM_SOURCE_CHANNELS`: Telegram usernames, comma-separated. Example: `@ReutersBusiness,@Bloomberg,@investing_com`
-- `WEB_SOURCE_URLS`: web pages, comma-separated. Default sources are TradingView, Webull, Yahoo Finance, and Investing.com.
+- `DAILY_POST_COUNT`: default `5`; used to auto-build the daily schedule.
+- `POST_SCHEDULE`: optional exact override. Types: `literacy`, `web_news`, `telegram`.
+- `TELEGRAM_SOURCE_CHANNELS`: Telegram usernames or links, comma-separated.
+- `NEWS_WEB_SOURCE_URLS`: regular financial/economic news pages or RSS feeds.
+- `FINANCIAL_LITERACY_WEB_SOURCE_URLS`: financial literacy pages.
+- `GENERATE_IMAGE_IF_MISSING`: default `true`; generates a topic image with OpenAI when source media is missing.
+- `REQUIRE_IMAGE_FOR_POSTS`: default `true`; skips text-only posting if no usable image is available.
+- `OPENAI_IMAGE_MODEL`: default `dall-e-3`.
 
 Recommended variables:
 
-- `OPENAI_API_KEY`
 - `DATA_DIR=data` locally, `/app/data` on Railway
 - `TELETHON_SESSION_PATH=data/session.session` locally, `/app/data/session.session` on Railway
 - `USE_TELETHON=false` for login-code-free public channel scraping

@@ -20,8 +20,9 @@ from config import (
     ADMIN_USER_IDS,
     BOT_TOKEN,
     CHANNEL_IDS,
+    FINANCIAL_LITERACY_WEB_SOURCES,
+    NEWS_WEB_SOURCES,
     TELEGRAM_SOURCES,
-    WEB_SOURCES,
     TIMEZONE,
     ensure_runtime_dirs,
     validate_required_env,
@@ -53,9 +54,18 @@ logging.getLogger("apscheduler").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 TOPIC_LABELS = {
+    "asoslar": "📘 Asoslar",
+    "byudjet": "🧾 Byudjet",
+    "jamgarma": "💰 Jamg'arma",
+    "kredit": "💳 Kredit",
+    "qarz": "📉 Qarz",
+    "investitsiya": "📈 Investitsiya",
+    "sugurta": "🛡 Sug'urta",
+    "pensiya": "🌱 Pensiya",
+    "soliq": "🧮 Soliq",
+    "xavf": "🔐 Xavfsizlik",
     "crypto": "🪙 Crypto",
     "aksiya": "📈 Aksiya",
-    "trump": "🇺🇸 Trump",
     "dollar": "💵 Dollar/Fed",
     "iqtisodiyot": "🌐 Iqtisodiyot",
     "neft": "🛢 Neft",
@@ -63,8 +73,10 @@ TOPIC_LABELS = {
 }
 
 SOURCE_TYPE_LABELS = {
-    "web": "🌐 Web",
+    "literacy": "📘 Savodxonlik",
+    "web_news": "🌐 Web news",
     "telegram": "📣 Telegram",
+    "web": "📘 Savodxonlik",
 }
 
 MENU_CALLBACK = "menu:main"
@@ -74,8 +86,26 @@ SCHEDULE_CALLBACK = "menu:schedule"
 POST_COUNT_CALLBACK = "menu:post_count"
 ADD_SOURCE_CALLBACK = "menu:add_source"
 BACK_CALLBACK = "menu:back"
-TEST_WEB_CALLBACK = "test:web"
+TEST_LITERACY_CALLBACK = "test:literacy"
+TEST_WEB_NEWS_CALLBACK = "test:web_news"
 TEST_TELEGRAM_CALLBACK = "test:telegram"
+
+
+def _normalize_requested_post_type(value: str) -> str:
+    normalized = value.strip().lower().replace("-", "_")
+    aliases = {
+        "web": "literacy",
+        "lesson": "literacy",
+        "literacy": "literacy",
+        "savodxonlik": "literacy",
+        "financial_literacy": "literacy",
+        "web_news": "web_news",
+        "news_web": "web_news",
+        "news": "web_news",
+        "telegram": "telegram",
+        "tg": "telegram",
+    }
+    return aliases.get(normalized, "literacy")
 
 
 def is_admin(user_id: int | None) -> bool:
@@ -109,10 +139,9 @@ def back_markup() -> InlineKeyboardMarkup:
 def test_menu_markup() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
-            [
-                InlineKeyboardButton("🌐 Web post", callback_data=TEST_WEB_CALLBACK),
-                InlineKeyboardButton("📣 Telegram post", callback_data=TEST_TELEGRAM_CALLBACK),
-            ],
+            [InlineKeyboardButton("📘 Savodxonlik", callback_data=TEST_LITERACY_CALLBACK)],
+            [InlineKeyboardButton("🌐 Web news", callback_data=TEST_WEB_NEWS_CALLBACK)],
+            [InlineKeyboardButton("📣 Telegram news", callback_data=TEST_TELEGRAM_CALLBACK)],
             [InlineKeyboardButton("⬅️ Orqaga", callback_data=BACK_CALLBACK)],
         ]
     )
@@ -144,10 +173,12 @@ async def format_stats_message(stats: dict[str, object]) -> str:
     lines.extend(_format_topic_counts(today_topics))
     lines.extend(["", "📚 <b>Umumiy mavzular:</b>"])
     lines.extend(_format_topic_counts(total_topics))
-    lines.extend(["", "📡 <b>Yangilik manbalari:</b>", "", "<b>Telegram kanallar:</b>"])
+    lines.extend(["", "📡 <b>Manbalar:</b>", "", "<b>Telegram kanallar:</b>"])
     lines.extend([f"- {source}" for source in telegram_sources] or ["- Hali yo'q"])
-    lines.extend(["", "<b>Web sahifalar:</b>"])
-    lines.extend([f"- {source['type']}: {source['url']}" for source in WEB_SOURCES])
+    lines.extend(["", "<b>News web sahifalar:</b>"])
+    lines.extend([f"- {source['type']}: {source['url']}" for source in NEWS_WEB_SOURCES])
+    lines.extend(["", "<b>Moliyaviy savodxonlik web sahifalar:</b>"])
+    lines.extend([f"- {source['type']}: {source['url']}" for source in FINANCIAL_LITERACY_WEB_SOURCES])
     lines.extend(["", "<b>Post joylanadigan kanallar:</b>"])
     lines.extend([f"- {channel}" for channel in CHANNEL_IDS] or ["- Hali sozlanmagan"])
     return "\n".join(lines)
@@ -204,9 +235,9 @@ async def test_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await update.effective_message.reply_text("Bu buyruq faqat admin uchun.")
         return
 
-    post_type = "web"
-    if context.args and context.args[0].lower() in {"web", "telegram"}:
-        post_type = context.args[0].lower()
+    post_type = "literacy"
+    if context.args:
+        post_type = _normalize_requested_post_type(context.args[0])
 
     await update.effective_message.reply_text(f"Test post boshlandi: {post_type}")
     ok = await run_post_job(post_type, context.bot)
@@ -282,19 +313,19 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             await query.answer("Bu bo'lim faqat admin uchun.", show_alert=True)
             return
         await query.edit_message_text(
-            "🧪 <b>Test post bo'limi</b>\n\nQaysi manbadan test post yuborilsin?",
+            "🧪 <b>Test post bo'limi</b>\n\nQaysi turdagi post test qilib yuborilsin?",
             reply_markup=test_menu_markup(),
             parse_mode="HTML",
         )
         return
 
-    if data in {TEST_WEB_CALLBACK, TEST_TELEGRAM_CALLBACK}:
+    if data in {TEST_LITERACY_CALLBACK, TEST_WEB_NEWS_CALLBACK, TEST_TELEGRAM_CALLBACK}:
         if not is_admin(user_id):
             await query.answer("Bu amal faqat admin uchun.", show_alert=True)
             return
-        post_type = "web" if data == TEST_WEB_CALLBACK else "telegram"
+        post_type = data.removeprefix("test:")
         await query.edit_message_text(
-            f"⏳ <b>Test post boshlandi</b>\n\nTanlangan manba: <b>{post_type}</b>",
+            f"⏳ <b>Test post boshlandi</b>\n\nTanlangan manba: <b>{SOURCE_TYPE_LABELS.get(post_type, post_type)}</b>",
             parse_mode="HTML",
         )
         try:
@@ -303,9 +334,9 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             logger.exception("Test post callback failed post_type=%s", post_type)
             ok = False
         result_text = (
-            f"✅ <b>Test post yuborildi</b>\n\nManba: <b>{post_type}</b>"
+            f"✅ <b>Test post yuborildi</b>\n\nManba: <b>{SOURCE_TYPE_LABELS.get(post_type, post_type)}</b>"
             if ok
-            else f"⚠️ <b>Test post muvaffaqiyatsiz</b>\n\nManba: <b>{post_type}</b>\nMos yangilik topilmadi yoki xatolik yuz berdi. Batafsil log Railway/terminalda ko'rinadi."
+            else f"⚠️ <b>Test post muvaffaqiyatsiz</b>\n\nManba: <b>{SOURCE_TYPE_LABELS.get(post_type, post_type)}</b>\nMos yangilik topilmadi yoki xatolik yuz berdi. Batafsil log Railway/terminalda ko'rinadi."
         )
         await query.edit_message_text(
             result_text,

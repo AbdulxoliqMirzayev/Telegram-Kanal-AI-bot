@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from telethon.errors import RPCError
 from telethon.sessions import SQLiteSession
 
 from config import (
+    DATA_DIR,
     HTTP_TIMEOUT,
     HTTP_USER_AGENT,
     TELEGRAM_API_HASH,
@@ -24,9 +26,10 @@ from config import (
 from database.db import get_telegram_sources
 from models import NewsArticle
 from processor.dedup import create_content_hash, is_duplicate
-from processor.formatter import detect_topics
+from processor.formatter import contains_banned_keywords, detect_news_topics
 
 logger = logging.getLogger(__name__)
+TELEGRAM_MEDIA_DIR = DATA_DIR / "telegram_media"
 
 
 async def fetch_latest() -> NewsArticle | None:
@@ -48,7 +51,7 @@ async def _fetch_latest_telethon() -> NewsArticle | None:
         )
         return None
 
-    candidates: list[NewsArticle] = []
+    candidates: list[tuple[NewsArticle, object]] = []
     client = TelegramClient(
         SQLiteSession(str(session_path)),
         TELEGRAM_API_ID,
@@ -72,17 +75,25 @@ async def _fetch_latest_telethon() -> NewsArticle | None:
                         continue
                     article = _message_to_article(text, channel, message.id, message.date)
                     if article and not await is_duplicate(article.content_hash):
-                        candidates.append(article)
+                        candidates.append((article, message))
                 await asyncio.sleep(random.uniform(2.0, 3.0))
             except RPCError as exc:
                 logger.warning("Telegram source failed channel=%s error=%s", channel, exc)
             except Exception as exc:
                 logger.warning("Telegram source failed channel=%s error=%s", channel, exc)
+
+        candidates.sort(
+            key=lambda item: item[0].published_at or datetime.min.replace(tzinfo=timezone.utc),
+            reverse=True,
+        )
+        if not candidates:
+            return None
+
+        selected, selected_message = candidates[0]
+        await _attach_telethon_media(client, selected_message, selected)
+        return selected
     finally:
         await client.disconnect()
-
-    candidates.sort(key=lambda item: item.published_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
-    return candidates[0] if candidates else None
 
 
 async def _fetch_latest_public() -> NewsArticle | None:
@@ -134,9 +145,12 @@ async def _fetch_public_channel(
         message_id = _message_id_from_data_post(post_url)
         published_at = _public_message_datetime(block)
         image_url = _public_message_image_url(block)
+        video_url = _public_message_video_url(block)
         article = _message_to_article(text, channel, message_id, published_at)
         if article and not await is_duplicate(article.content_hash):
             article.image_url = image_url
+            article.video_url = video_url
+            article.media_type = "video" if video_url else ("photo" if image_url else "")
             articles.append(article)
 
     logger.info("Public Telegram channel=%s returned %s candidate(s).", channel, len(articles))
@@ -246,7 +260,10 @@ def _message_to_article(
     published_at: datetime | None,
 ) -> NewsArticle | None:
     title, description = _split_message(text)
-    topics = detect_topics(f"{title} {description}")
+    topic_text = _strip_handles(f"{title} {description}")
+    if contains_banned_keywords(topic_text):
+        return None
+    topics = detect_news_topics(topic_text)
     if not topics:
         return None
     return NewsArticle(
@@ -277,6 +294,10 @@ def _split_message(text: str) -> tuple[str, str]:
     return title.strip(" -:"), body.strip()
 
 
+def _strip_handles(text: str) -> str:
+    return re.sub(r"@\w+", " ", text)
+
+
 def _clean_text(value: str) -> str:
     lines = [
         " ".join(line.split())
@@ -287,6 +308,8 @@ def _clean_text(value: str) -> str:
 
 def _normalize_channel(channel: str) -> str:
     normalized = channel.strip()
+    normalized = normalized.removeprefix("https://t.me/s/")
+    normalized = normalized.removeprefix("http://t.me/s/")
     normalized = normalized.removeprefix("https://t.me/")
     normalized = normalized.removeprefix("http://t.me/")
     normalized = normalized.removeprefix("@")
@@ -329,3 +352,58 @@ def _public_message_image_url(block: BeautifulSoup) -> str:
     if marker in style:
         return style.split(marker, maxsplit=1)[1].split('"', maxsplit=1)[0]
     return ""
+
+
+def _public_message_video_url(block: BeautifulSoup) -> str:
+    video = block.select_one("video.tgme_widget_message_video, video.link_preview_video, video")
+    if not video:
+        return ""
+    return str(video.get("src") or "").strip()
+
+
+async def _attach_telethon_media(
+    client: TelegramClient,
+    message: object,
+    article: NewsArticle,
+) -> None:
+    media_type = _telethon_media_type(message)
+    if not media_type:
+        return
+
+    TELEGRAM_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    media_prefix = TELEGRAM_MEDIA_DIR / f"{_safe_filename(article.source_channel)}_{getattr(message, 'id', 'media')}"
+    try:
+        downloaded = await client.download_media(message, file=str(media_prefix))
+    except Exception as exc:
+        logger.warning(
+            "Telegram media download failed channel=%s message_id=%s error=%s",
+            article.source_channel,
+            getattr(message, "id", ""),
+            exc,
+        )
+        return
+
+    if not downloaded:
+        return
+    article.media_path = str(downloaded)
+    article.media_type = media_type
+
+
+def _telethon_media_type(message: object) -> str:
+    if getattr(message, "video", None):
+        return "video"
+
+    document = getattr(message, "document", None)
+    mime_type = str(getattr(document, "mime_type", "") or "").lower()
+    if mime_type.startswith("video/"):
+        return "video"
+    if getattr(message, "photo", None):
+        return "photo"
+    if mime_type.startswith("image/"):
+        return "photo"
+    return ""
+
+
+def _safe_filename(value: str) -> str:
+    cleaned = "".join(char if char.isalnum() or char in {"_", "-"} else "_" for char in value)
+    return cleaned.strip("_") or "telegram"

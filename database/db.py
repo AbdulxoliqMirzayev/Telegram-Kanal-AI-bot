@@ -172,6 +172,8 @@ async def set_today_post_override(count: int, tz_name: str) -> None:
 
 def normalize_telegram_source(source: str) -> str:
     value = source.strip()
+    value = value.removeprefix("https://t.me/s/")
+    value = value.removeprefix("http://t.me/s/")
     value = value.removeprefix("https://t.me/")
     value = value.removeprefix("http://t.me/")
     value = value.removeprefix("@")

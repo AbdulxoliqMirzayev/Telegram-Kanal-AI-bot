@@ -17,6 +17,9 @@ class NewsArticle:
     topics: list[str] = field(default_factory=list)
     content_hash: str = ""
     image_url: str = ""
+    video_url: str = ""
+    media_path: str = ""
+    media_type: str = ""
 
     @property
     def source(self) -> str:
@@ -26,9 +29,18 @@ class NewsArticle:
     def raw_text(self) -> str:
         return f"{self.title_en}\n\n{self.description}".strip()
 
+    @property
+    def media_url(self) -> str:
+        if self.media_type == "video" and self.video_url:
+            return self.video_url
+        if self.media_type == "photo" and self.image_url:
+            return self.image_url
+        return self.video_url or self.image_url
+
 
 @dataclass(slots=True)
 class TranslatedNews:
     title: str
     body: str
     summary: str
+    market_impact: str = ""
