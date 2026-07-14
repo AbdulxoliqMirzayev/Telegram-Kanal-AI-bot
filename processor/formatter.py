@@ -290,6 +290,8 @@ DEFAULT_NEWS_MARKET_IMPACT = (
     "Bozor kayfiyati va risklarga munosabat qisqa muddatda o'zgarishi mumkin."
 )
 DEFAULT_LITERACY_CONCLUSION = "Asosiy maqsad - pulni ongli boshqarish va moliyaviy qarorlarni reja bilan qabul qilish."
+DEFAULT_NEWS_CONCLUSION_RU = "Новость может краткосрочно повлиять на настроение рынка и оценку рисков."
+DEFAULT_LITERACY_CONCLUSION_RU = "Главное - управлять деньгами осознанно и принимать финансовые решения по плану."
 
 
 def detect_topics(text: str) -> list[str]:
@@ -334,30 +336,36 @@ def format_post(translated: TranslatedNews, news: NewsArticle) -> str:
     if news.source_type == "literacy" and not topics:
         topics = ["asoslar"]
     topic = primary_topic(topics)
-    flag = FLAG_MAP.get(topic, "📘")
-    label = html.escape(LABEL_MAP.get(topic, "Moliyaviy yangilik"))
     hashtags = _hashtags(topics or [topic])
 
-    title = html.escape(_single_line(translated.title))
-    ending_label, ending_text = _post_ending(translated, news, topic)
-    ending_text = html.escape(ending_text)
+    title_uz = html.escape(_clip_text(translated.title or news.title_en, 82))
+    title_ru = html.escape(_clip_text(translated.title_ru or translated.title or news.title_en, 82))
+    conclusion_uz = html.escape(_post_conclusion_uz(translated, news, topic))
+    conclusion_ru = html.escape(_post_conclusion_ru(translated, news, topic))
 
     for body_limit, sentence_limit in (
-        (700, 3),
-        (500, 2),
-        (360, 2),
+        (280, 2),
+        (220, 1),
+        (160, 1),
     ):
-        body = html.escape(
+        body_uz = html.escape(
             _clean_body(translated.body or translated.summary, body_limit, sentence_limit)
         )
-        post = _build_post(
-            flag=flag,
-            label=label,
-            title=title,
-            body=body,
+        body_ru = html.escape(
+            _clean_body(
+                translated.body_ru or translated.summary_ru or translated.body or translated.summary,
+                body_limit,
+                sentence_limit,
+            )
+        )
+        post = _build_bilingual_post(
+            title_uz=title_uz,
+            body_uz=body_uz,
+            conclusion_uz=conclusion_uz,
+            title_ru=title_ru,
+            body_ru=body_ru,
+            conclusion_ru=conclusion_ru,
             hashtags=hashtags,
-            ending_label=ending_label,
-            ending_text=ending_text,
         )
         if len(post) <= 1000:
             return post
@@ -379,6 +387,14 @@ def _single_line(value: str) -> str:
     return " ".join(value.split()).strip()
 
 
+def _clip_text(value: str, max_length: int) -> str:
+    text = _single_line(value)
+    if len(text) <= max_length:
+        return text
+    clipped = text[:max_length].rsplit(" ", maxsplit=1)[0].rstrip()
+    return (clipped or text[:max_length].rstrip()) + "..."
+
+
 def _clean_body(value: str, max_length: int = 620, max_sentences: int = 3) -> str:
     text = " ".join((value or "").split()).strip()
     sentences = _split_sentences(text)
@@ -389,13 +405,27 @@ def _clean_body(value: str, max_length: int = 620, max_sentences: int = 3) -> st
     return text[:max_length].rsplit(" ", maxsplit=1)[0].rstrip() + "..."
 
 
-def _post_ending(translated: TranslatedNews, news: NewsArticle, topic: str) -> tuple[str, str]:
+def _post_conclusion_uz(translated: TranslatedNews, news: NewsArticle, topic: str) -> str:
     if news.source_type == "literacy":
         conclusion = _clean_conclusion(translated.summary)
         if not conclusion:
             conclusion = LITERACY_CONCLUSION_MAP.get(topic, DEFAULT_LITERACY_CONCLUSION)
-        return "Xulosa", conclusion
-    return "Bozorga ta'siri", _market_impact(translated, topic)
+        return conclusion
+    summary = _clean_conclusion(translated.summary)
+    if summary:
+        return summary
+    return _market_impact(translated, topic)
+
+
+def _post_conclusion_ru(translated: TranslatedNews, news: NewsArticle, topic: str) -> str:
+    if news.source_type == "literacy":
+        conclusion = _clean_conclusion(translated.summary_ru)
+        return conclusion or DEFAULT_LITERACY_CONCLUSION_RU
+    summary = _clean_conclusion(translated.summary_ru)
+    if summary:
+        return summary
+    impact = _clean_market_impact(getattr(translated, "market_impact_ru", ""))
+    return impact or DEFAULT_NEWS_CONCLUSION_RU
 
 
 def _market_impact(translated: TranslatedNews, topic: str) -> str:
@@ -407,7 +437,7 @@ def _market_impact(translated: TranslatedNews, topic: str) -> str:
 
 def _clean_conclusion(value: str) -> str:
     text = _clean_body(value, max_length=180, max_sentences=1)
-    for prefix in ("xulosa:", "qisqa xulosa:"):
+    for prefix in ("xulosa:", "qisqa xulosa:", "вывод:", "краткий вывод:", "итог:"):
         if text.lower().startswith(prefix):
             text = text[len(prefix):].strip()
             break
@@ -454,20 +484,24 @@ def _split_sentences(text: str) -> list[str]:
     return parts
 
 
-def _build_post(
+def _build_bilingual_post(
     *,
-    flag: str,
-    label: str,
-    title: str,
-    body: str,
+    title_uz: str,
+    body_uz: str,
+    conclusion_uz: str,
+    title_ru: str,
+    body_ru: str,
+    conclusion_ru: str,
     hashtags: str,
-    ending_label: str,
-    ending_text: str,
 ) -> str:
     return (
-        f"{flag} <b>{label}</b>\n\n"
-        f"<b>{title}</b>\n\n"
-        f"{body}\n\n"
+        "🇺🇿 <b>UZ</b>\n"
+        f"<b>{title_uz}</b>\n"
+        f"{body_uz}\n"
+        f"📌 <b>Xulosa:</b> {conclusion_uz}\n\n"
+        "🇷🇺 <b>RU</b>\n"
+        f"<b>{title_ru}</b>\n"
+        f"{body_ru}\n"
+        f"📌 <b>Вывод:</b> {conclusion_ru}\n\n"
         f"{hashtags}\n\n"
-        f"📌 <b>{ending_label}:</b> {ending_text}"
     ).strip()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import random
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -113,6 +114,9 @@ def _normalize_post_type(source_type: str) -> str:
         "news": "web_news",
         "telegram": "telegram",
         "tg": "telegram",
+        "smart": "smart",
+        "auto": "smart",
+        "aqlli": "smart",
     }
     return aliases.get(normalized, "")
 
@@ -125,7 +129,7 @@ def _post_schedule_from_env(value: str | None) -> list[tuple[str, str]]:
         except ValueError:
             continue
         source_type = _normalize_post_type(source_type)
-        if source_type not in {"literacy", "web_news", "telegram"}:
+        if source_type not in {"literacy", "web_news", "telegram", "smart"}:
             continue
         try:
             hour, minute = time_text.split(":", maxsplit=1)
@@ -145,7 +149,7 @@ def build_default_post_schedule(count: int) -> list[tuple[str, str]]:
     if count < 1 or count > 24:
         count = 5
 
-    start_minutes = 8 * 60 + 30
+    start_minutes = 8 * 60
     end_minutes = 20 * 60 + 30
     if count == 1:
         minutes = [start_minutes]
@@ -164,14 +168,16 @@ def build_default_post_schedule(count: int) -> list[tuple[str, str]]:
 
 def _default_post_types(count: int) -> list[str]:
     if count == 1:
-        return ["literacy"]
-    if count == 2:
-        return ["literacy", "literacy"]
-    if count == 3:
-        return ["literacy", "web_news", "literacy"]
-    if count == 4:
-        return ["literacy", "web_news", "telegram", "literacy"]
-    return ["literacy", "web_news"] + ["telegram"] * (count - 3) + ["literacy"]
+        return ["smart"]
+    literacy_count = min(2, max(count, 0))
+    remaining_count = max(count - literacy_count, 0)
+    post_types = ["literacy"] * literacy_count
+    if remaining_count:
+        post_types.append("web_news")
+        remaining_count -= 1
+    post_types.extend(["telegram"] * remaining_count)
+    random.shuffle(post_types)
+    return post_types
 
 
 DATA_DIR = Path(os.getenv("DATA_DIR") or os.getenv("RAILWAY_VOLUME_MOUNT_PATH") or "data")
@@ -187,10 +193,10 @@ TELEGRAM_API_ID = _as_int(os.getenv("TELEGRAM_API_ID"))
 TELEGRAM_API_HASH = os.getenv("TELEGRAM_API_HASH", "").strip()
 TELEGRAM_PHONE = os.getenv("TELEGRAM_PHONE", "").strip()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
-OPENAI_IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "dall-e-3").strip() or "dall-e-3"
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5.5").strip() or "gpt-5.5"
+OPENAI_IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2").strip() or "gpt-image-2"
 OPENAI_IMAGE_SIZE = os.getenv("OPENAI_IMAGE_SIZE", "1024x1024").strip() or "1024x1024"
-OPENAI_IMAGE_QUALITY = os.getenv("OPENAI_IMAGE_QUALITY", "standard").strip() or "standard"
+OPENAI_IMAGE_QUALITY = os.getenv("OPENAI_IMAGE_QUALITY", "high").strip() or "high"
 GENERATE_IMAGE_IF_MISSING = _as_bool(os.getenv("GENERATE_IMAGE_IF_MISSING"), True)
 REQUIRE_IMAGE_FOR_POSTS = _as_bool(os.getenv("REQUIRE_IMAGE_FOR_POSTS"), True)
 TIMEZONE = os.getenv("TIMEZONE", "Asia/Tashkent").strip() or "Asia/Tashkent"
@@ -251,6 +257,8 @@ DEFAULT_FINANCIAL_LITERACY_WEB_SOURCES = [
 ]
 
 DEFAULT_POST_SCHEDULE = build_default_post_schedule(DAILY_POST_COUNT)
+ENV_POST_SCHEDULE = _post_schedule_from_env(os.getenv("POST_SCHEDULE"))
+RANDOMIZE_DAILY_POST_SCHEDULE = not ENV_POST_SCHEDULE
 TELEGRAM_SOURCES = _split_csv(os.getenv("TELEGRAM_SOURCE_CHANNELS")) or DEFAULT_TELEGRAM_SOURCES
 NEWS_WEB_SOURCES = (
     _web_sources_from_env(os.getenv("NEWS_WEB_SOURCE_URLS"))
@@ -262,7 +270,7 @@ FINANCIAL_LITERACY_WEB_SOURCES = (
     or DEFAULT_FINANCIAL_LITERACY_WEB_SOURCES
 )
 WEB_SOURCES = FINANCIAL_LITERACY_WEB_SOURCES
-POST_SCHEDULE = _post_schedule_from_env(os.getenv("POST_SCHEDULE")) or DEFAULT_POST_SCHEDULE
+POST_SCHEDULE = ENV_POST_SCHEDULE or DEFAULT_POST_SCHEDULE
 SCHEDULE = [time_text for time_text, _source_type in POST_SCHEDULE]
 
 

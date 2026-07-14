@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlparse
@@ -31,21 +32,112 @@ LESSON_STAGES: list[tuple[str, set[str]]] = [
     ("pro", {"soliq", "xavf", "investitsiya"}),
 ]
 LITERACY_TOPICS = set().union(*(topics for _label, topics in LESSON_STAGES))
+FALLBACK_LITERACY_LESSONS: dict[str, list[tuple[str, str]]] = {
+    "asoslar": [
+        (
+            "Know where your money goes",
+            "A simple money plan starts with writing down monthly income, fixed expenses, flexible spending, and one clear financial goal.",
+        ),
+        (
+            "Separate needs from wants",
+            "Needs keep your life stable, while wants improve comfort. Checking this difference before spending helps protect your budget.",
+        ),
+    ],
+    "byudjet": [
+        (
+            "Build a weekly spending limit",
+            "A weekly limit makes a monthly budget easier to follow because small decisions are checked before they become large expenses.",
+        ),
+        (
+            "Review your budget every Friday",
+            "A short weekly review shows what went well, what was overspent, and what should be adjusted before the next week starts.",
+        ),
+    ],
+    "jamgarma": [
+        (
+            "Start an emergency fund first",
+            "Even a small emergency fund can reduce stress when medical costs, repairs, or income delays appear unexpectedly.",
+        ),
+        (
+            "Save before you spend",
+            "Moving a small amount to savings right after income arrives makes saving automatic and reduces the chance of spending it.",
+        ),
+    ],
+    "kredit": [
+        (
+            "Check the real cost of credit",
+            "Before taking a loan, compare the monthly payment, interest rate, fees, and total repayment amount, not only the approved limit.",
+        ),
+        (
+            "Use credit only with a repayment plan",
+            "Credit is safer when the payment date and source of repayment are clear before the purchase is made.",
+        ),
+    ],
+    "qarz": [
+        (
+            "List debts from smallest to largest",
+            "A written debt list with balances, rates, and due dates makes repayment decisions clearer and reduces missed payments.",
+        ),
+        (
+            "Pay expensive debt first",
+            "When possible, paying high-interest debt faster can reduce the total amount lost to interest over time.",
+        ),
+    ],
+    "investitsiya": [
+        (
+            "Invest only after basic protection",
+            "A budget, emergency fund, and low debt give a stronger base before taking investment risk.",
+        ),
+        (
+            "Diversification reduces single risk",
+            "Putting all money into one asset can be risky. A diversified plan spreads risk across different assets and time periods.",
+        ),
+    ],
+    "sugurta": [
+        (
+            "Insurance protects the plan",
+            "The purpose of insurance is not profit. It protects savings and income from costs that are too large to handle alone.",
+        ),
+    ],
+    "pensiya": [
+        (
+            "Start long-term saving early",
+            "Small regular contributions can become meaningful over many years because time gives saving and investing more room to grow.",
+        ),
+    ],
+    "soliq": [
+        (
+            "Plan for taxes before spending",
+            "Setting aside money for expected tax obligations helps avoid pressure when payment deadlines arrive.",
+        ),
+    ],
+    "xavf": [
+        (
+            "Pause before financial promises",
+            "Promises of fast, guaranteed profit should be checked carefully. Real financial decisions need time, facts, and risk awareness.",
+        ),
+    ],
+}
 
 
 async def fetch_latest(source_group: str = "literacy") -> NewsArticle | None:
     group = _normalize_source_group(source_group)
-    sources = (
+    sources = list(
         FINANCIAL_LITERACY_WEB_SOURCES
         if group == "literacy"
         else NEWS_WEB_SOURCES
     )
+    if group == "literacy":
+        random.shuffle(sources)
+    lesson_post_count = await _lesson_post_count() if group == "literacy" else 0
     preferred_topics = (
-        _preferred_topics_for_count(await _lesson_post_count())
+        _preferred_topics_for_count(lesson_post_count)
         if group == "literacy"
         else set()
     )
+    preferred_candidates: list[NewsArticle] = []
     fallback_candidates: list[NewsArticle] = []
+    duplicate_candidates: list[NewsArticle] = []
     seen_hashes: set[str] = set()
 
     async with httpx.AsyncClient(
@@ -57,12 +149,28 @@ async def fetch_latest(source_group: str = "literacy") -> NewsArticle | None:
             source_candidates = await _fetch_source_candidates(client, source, group)
             for candidate in source_candidates:
                 key = candidate.content_hash or create_content_hash(candidate.title_en)
-                if key in seen_hashes or await is_duplicate(key):
+                if key in seen_hashes:
                     continue
                 seen_hashes.add(key)
+                if await is_duplicate(key):
+                    if group == "literacy":
+                        duplicate_candidates.append(candidate)
+                    continue
                 if group == "literacy" and preferred_topics & set(candidate.topics or [candidate.topic]):
-                    return candidate
+                    preferred_candidates.append(candidate)
+                    continue
                 fallback_candidates.append(candidate)
+
+    if group == "literacy":
+        if preferred_candidates:
+            return random.choice(preferred_candidates)
+        if fallback_candidates:
+            return random.choice(fallback_candidates)
+        if duplicate_candidates:
+            logger.info("No fresh literacy section found. Reusing web literacy source with a daily lesson hash.")
+            return _daily_literacy_web_lesson(random.choice(duplicate_candidates))
+        logger.info("No usable literacy web source found. Using built-in literacy lesson fallback.")
+        return _fallback_literacy_lesson(lesson_post_count)
 
     if group == "web_news":
         fallback_candidates.sort(
@@ -93,7 +201,10 @@ async def _fetch_source_candidates(
             if source_page_article:
                 articles.append(source_page_article)
                 if source_group == "literacy" and _is_direct_lesson_path(urlparse(url).path):
+                    articles.extend(_literacy_section_articles(soup, url, source_name))
                     return articles
+            if source_group == "literacy":
+                articles.extend(_literacy_section_articles(soup, url, source_name))
 
             urls = _extract_article_urls(soup, url)
             for article_url in urls[:6]:
@@ -177,6 +288,45 @@ def _article_from_soup(
         video_url=video_url,
         media_type="video" if video_url else ("photo" if image_url else ""),
     )
+
+
+def _literacy_section_articles(
+    soup: BeautifulSoup,
+    url: str,
+    source_name: str,
+) -> list[NewsArticle]:
+    content = soup.select_one("article") or soup.select_one("main") or soup
+    image_url, _video_url = _media_from_soup(soup, url)
+    articles: list[NewsArticle] = []
+    seen_titles: set[str] = set()
+
+    for heading in content.find_all(["h2", "h3"]):
+        title = _clean_section_heading(heading.get_text(" ", strip=True))
+        if not title or title.lower() in seen_titles:
+            continue
+        description = _section_summary_after_heading(heading)
+        if not description:
+            continue
+        topics = detect_literacy_topics(f"{title} {description}")
+        if not topics:
+            continue
+        seen_titles.add(title.lower())
+        section_url = f"{url}#{_section_slug(title)}"
+        articles.append(
+            NewsArticle(
+                title_en=title,
+                description=description,
+                source_name=source_name,
+                source_type="literacy",
+                source_url=section_url,
+                topic=topics[0],
+                topics=topics,
+                content_hash=create_content_hash(f"{section_url}|{title}"),
+                image_url=image_url,
+                media_type="photo" if image_url else "",
+            )
+        )
+    return articles
 
 
 def _articles_from_feed(
@@ -408,6 +558,79 @@ def _is_direct_lesson_path(path: str) -> bool:
     return len(segments) >= 3 or path.startswith("/finance/learn/")
 
 
+def _clean_section_heading(value: str) -> str:
+    cleaned = " ".join((value or "").split()).strip(" -:")
+    if len(cleaned) < 12 or len(cleaned) > 120:
+        return ""
+    lowered = cleaned.lower()
+    blocked = {
+        "products & services",
+        "understand finances",
+        "featured resources",
+        "additional links",
+        "auxiliary header",
+        "main navigation",
+        "money smart news",
+        "general investing",
+        "managing debt",
+        "simplifying credit",
+        "related content",
+        "most popular",
+        "did you know?",
+        "key takeaways",
+        "meet moneynerd, your weekly news decoder",
+        "you're our first priority. every time.",
+    }
+    if lowered in blocked:
+        return ""
+    if any(
+        marker in lowered
+        for marker in (
+            "sign up",
+            "advertiser disclosure",
+            "privacy",
+            "cookie",
+            "popular",
+            "related",
+            "recommended",
+        )
+    ):
+        return ""
+    return cleaned
+
+
+def _section_summary_after_heading(heading) -> str:
+    chunks: list[str] = []
+    for sibling in heading.next_siblings:
+        name = getattr(sibling, "name", None)
+        if name in {"h1", "h2", "h3"}:
+            break
+        if name is None:
+            continue
+        for tag in sibling.find_all(["p", "li"], recursive=True):
+            text = tag.get_text(" ", strip=True)
+            if _is_useful_paragraph(text):
+                chunks.append(text)
+            if len(chunks) >= 3:
+                break
+        if len(chunks) >= 3:
+            break
+    return _shorten_excerpt(" ".join(chunks), max_length=720)
+
+
+def _section_slug(value: str) -> str:
+    chars: list[str] = []
+    previous_dash = False
+    for char in value.lower():
+        if char.isalnum():
+            chars.append(char)
+            previous_dash = False
+        elif not previous_dash:
+            chars.append("-")
+            previous_dash = True
+    return "".join(chars).strip("-")[:80] or "section"
+
+
 def _first_meta(soup: BeautifulSoup, properties: list[str], itemprops: list[str]) -> str:
     for prop in properties:
         tag = soup.find("meta", attrs={"property": prop}) or soup.find("meta", attrs={"name": prop})
@@ -527,3 +750,48 @@ async def _lesson_post_count() -> int:
 def _preferred_topics_for_count(post_count: int) -> set[str]:
     stage_index = min(post_count // POSTS_PER_STAGE, len(LESSON_STAGES) - 1)
     return LESSON_STAGES[stage_index][1]
+
+
+def _fallback_literacy_lesson(post_count: int) -> NewsArticle:
+    preferred_topics = _preferred_topics_for_count(post_count)
+    topic_pool = [
+        topic
+        for topic in FALLBACK_LITERACY_LESSONS
+        if topic in preferred_topics
+    ] or list(FALLBACK_LITERACY_LESSONS)
+    topic = random.choice(topic_pool)
+    title, description = random.choice(FALLBACK_LITERACY_LESSONS[topic])
+    now = datetime.now(timezone.utc)
+    unique_key = f"{now.isoformat(timespec='seconds')}|{random.randrange(1_000_000)}"
+    return NewsArticle(
+        title_en=title,
+        description=description,
+        source_name="Financial literacy lesson",
+        source_type="literacy",
+        source_url="internal://financial-literacy",
+        published_at=now,
+        topic=topic,
+        topics=[topic],
+        content_hash=create_content_hash(f"literacy|{topic}|{title}|{unique_key}"),
+    )
+
+
+def _daily_literacy_web_lesson(article: NewsArticle) -> NewsArticle:
+    now = datetime.now(timezone.utc)
+    unique_key = f"{now.date().isoformat()}|{now.time().isoformat(timespec='seconds')}|{random.randrange(1_000_000)}"
+    return NewsArticle(
+        title_en=article.title_en,
+        description=article.description,
+        source_name=article.source_name,
+        source_type="literacy",
+        source_url=article.source_url,
+        published_at=now,
+        topic=article.topic,
+        topics=article.topics,
+        content_hash=create_content_hash(
+            f"daily-literacy-web|{article.source_url}|{article.title_en}|{unique_key}"
+        ),
+        image_url=article.image_url,
+        video_url=article.video_url,
+        media_type=article.media_type,
+    )

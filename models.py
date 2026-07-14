@@ -44,3 +44,7 @@ class TranslatedNews:
     body: str
     summary: str
     market_impact: str = ""
+    title_ru: str = ""
+    body_ru: str = ""
+    summary_ru: str = ""
+    market_impact_ru: str = ""

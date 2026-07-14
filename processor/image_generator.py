@@ -4,6 +4,7 @@ import base64
 import hashlib
 import logging
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 from openai import AsyncOpenAI
@@ -60,6 +61,28 @@ async def attach_generated_image_if_missing(
     return await ensure_post_image(news, translated)
 
 
+async def attach_remote_image(news: NewsArticle) -> bool:
+    if not news.image_url:
+        return False
+    image_path = _remote_image_path(news, news.image_url)
+    try:
+        if image_path.exists() and image_path.stat().st_size > 0:
+            _attach_image(news, image_path)
+            return True
+        image_path.parent.mkdir(parents=True, exist_ok=True)
+        if await _download_image(news.image_url, image_path):
+            _attach_image(news, image_path)
+            return True
+    except Exception as exc:
+        logger.warning(
+            "Remote image download fallback skipped source=%s image=%s error=%s",
+            news.source,
+            news.image_url,
+            exc,
+        )
+    return False
+
+
 async def _attach_generated_image(
     news: NewsArticle,
     translated: TranslatedNews,
@@ -98,15 +121,21 @@ async def _attach_generated_image(
 
 
 async def _generate_image(client: AsyncOpenAI, prompt: str):
+    image_model = OPENAI_IMAGE_MODEL.lower()
     base_kwargs = {
         "model": OPENAI_IMAGE_MODEL,
         "prompt": prompt,
         "n": 1,
         "size": OPENAI_IMAGE_SIZE,
     }
-    if OPENAI_IMAGE_QUALITY:
-        base_kwargs["quality"] = OPENAI_IMAGE_QUALITY
-    if OPENAI_IMAGE_MODEL.lower() == "dall-e-3":
+    quality = _image_quality_for_model(OPENAI_IMAGE_MODEL, OPENAI_IMAGE_QUALITY)
+    if quality:
+        base_kwargs["quality"] = quality
+
+    if image_model.startswith("gpt-image"):
+        return await client.images.generate(**base_kwargs)
+
+    if image_model == "dall-e-3":
         base_kwargs["style"] = "natural"
 
     try:
@@ -122,6 +151,19 @@ async def _generate_image(client: AsyncOpenAI, prompt: str):
         return await client.images.generate(
             **base_kwargs,
         )
+
+
+def _image_quality_for_model(model: str, quality: str) -> str:
+    normalized_model = model.strip().lower()
+    normalized_quality = quality.strip().lower()
+    if not normalized_quality:
+        return ""
+    if normalized_model.startswith("gpt-image"):
+        aliases = {"standard": "medium", "hd": "high"}
+        normalized_quality = aliases.get(normalized_quality, normalized_quality)
+        return normalized_quality if normalized_quality in {"low", "medium", "high", "auto"} else "high"
+    aliases = {"low": "standard", "medium": "standard", "high": "hd", "auto": "standard"}
+    return aliases.get(normalized_quality, normalized_quality)
 
 
 def _can_generate_image() -> bool:
@@ -140,6 +182,14 @@ def _has_usable_photo(news: NewsArticle) -> bool:
 def _attach_image(news: NewsArticle, image_path: Path) -> None:
     news.media_path = str(image_path)
     news.media_type = "photo"
+
+
+def _remote_image_path(news: NewsArticle, image_url: str) -> Path:
+    suffix = Path(urlparse(image_url).path).suffix.lower()
+    if suffix not in {".jpg", ".jpeg", ".png", ".webp"}:
+        suffix = ".jpg"
+    raw = f"{news.content_hash or news.title_en}|{image_url}"
+    return GENERATED_MEDIA_DIR / f"remote_{hashlib.sha1(raw.encode('utf-8')).hexdigest()}{suffix}"
 
 
 async def _download_image(image_url: str, image_path: Path) -> bool:

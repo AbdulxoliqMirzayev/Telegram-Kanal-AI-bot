@@ -5,7 +5,7 @@ import logging
 import signal
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.error import TelegramError
+from telegram.error import BadRequest, TelegramError
 from telegram.ext import (
     Application,
     ApplicationBuilder,
@@ -76,6 +76,7 @@ SOURCE_TYPE_LABELS = {
     "literacy": "📘 Savodxonlik",
     "web_news": "🌐 Web news",
     "telegram": "📣 Telegram",
+    "smart": "🧠 Smart",
     "web": "📘 Savodxonlik",
 }
 
@@ -89,6 +90,7 @@ BACK_CALLBACK = "menu:back"
 TEST_LITERACY_CALLBACK = "test:literacy"
 TEST_WEB_NEWS_CALLBACK = "test:web_news"
 TEST_TELEGRAM_CALLBACK = "test:telegram"
+TEST_SMART_CALLBACK = "test:smart"
 
 
 def _normalize_requested_post_type(value: str) -> str:
@@ -104,8 +106,11 @@ def _normalize_requested_post_type(value: str) -> str:
         "news": "web_news",
         "telegram": "telegram",
         "tg": "telegram",
+        "smart": "smart",
+        "auto": "smart",
+        "aqlli": "smart",
     }
-    return aliases.get(normalized, "literacy")
+    return aliases.get(normalized, "smart")
 
 
 def is_admin(user_id: int | None) -> bool:
@@ -142,6 +147,7 @@ def test_menu_markup() -> InlineKeyboardMarkup:
             [InlineKeyboardButton("📘 Savodxonlik", callback_data=TEST_LITERACY_CALLBACK)],
             [InlineKeyboardButton("🌐 Web news", callback_data=TEST_WEB_NEWS_CALLBACK)],
             [InlineKeyboardButton("📣 Telegram news", callback_data=TEST_TELEGRAM_CALLBACK)],
+            [InlineKeyboardButton("🧠 Smart post", callback_data=TEST_SMART_CALLBACK)],
             [InlineKeyboardButton("⬅️ Orqaga", callback_data=BACK_CALLBACK)],
         ]
     )
@@ -231,31 +237,62 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 async def test_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
+    message = update.effective_message
     if not user or user.id not in ADMIN_USER_IDS:
-        await update.effective_message.reply_text("Bu buyruq faqat admin uchun.")
+        if message:
+            await message.reply_text("Bu buyruq faqat admin uchun.")
+        return
+    if message is None:
         return
 
     post_type = "literacy"
     if context.args:
         post_type = _normalize_requested_post_type(context.args[0])
 
-    await update.effective_message.reply_text(f"Test post boshlandi: {post_type}")
-    ok = await run_post_job(post_type, context.bot)
-    await update.effective_message.reply_text(
-        "Test post yuborildi." if ok else "Test post uchun mos yangilik topilmadi yoki xatolik yuz berdi."
+    await message.reply_text(f"Test post boshlandi: {post_type}")
+    context.application.create_task(
+        _run_test_post_command(message.chat_id, post_type, context.bot)
     )
+
+
+async def _run_test_post_command(chat_id: int, post_type: str, bot) -> None:
+    try:
+        ok = await run_post_job(post_type, bot)
+    except Exception:
+        logger.exception("Test post command failed post_type=%s", post_type)
+        ok = False
+    await bot.send_message(
+        chat_id=chat_id,
+        text=(
+            "Test post yuborildi."
+            if ok
+            else "Test post uchun mos yangilik topilmadi yoki xatolik yuz berdi."
+        ),
+    )
+
+
+async def _safe_answer_callback(query, text: str | None = None, show_alert: bool = False) -> bool:
+    try:
+        await query.answer(text=text, show_alert=show_alert)
+        return True
+    except BadRequest as exc:
+        message = str(exc).lower()
+        if "query is too old" in message or "query id is invalid" in message:
+            logger.info("Callback answer skipped: %s", exc)
+            return False
+        raise
 
 
 async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if query is None:
         return
-    await query.answer()
 
     user_id = query.from_user.id if query.from_user else None
     data = query.data or ""
 
     if data in {MENU_CALLBACK, BACK_CALLBACK}:
+        await _safe_answer_callback(query)
         context.user_data.pop("awaiting", None)
         today_count = await count_posts_today(TIMEZONE)
         await query.edit_message_text(
@@ -266,6 +303,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
 
     if data == SCHEDULE_CALLBACK:
+        await _safe_answer_callback(query)
         await query.edit_message_text(
             format_schedule_message(),
             reply_markup=back_markup(),
@@ -274,8 +312,9 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     if data == STATS_CALLBACK:
         if not is_admin(user_id):
-            await query.answer("Statistika faqat admin uchun.", show_alert=True)
+            await _safe_answer_callback(query, "Statistika faqat admin uchun.", show_alert=True)
             return
+        await _safe_answer_callback(query)
         stats = await topic_stats(TIMEZONE)
         await query.edit_message_text(
             await format_stats_message(stats),
@@ -286,8 +325,9 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     if data == POST_COUNT_CALLBACK:
         if not is_admin(user_id):
-            await query.answer("Bu bo'lim faqat admin uchun.", show_alert=True)
+            await _safe_answer_callback(query, "Bu bo'lim faqat admin uchun.", show_alert=True)
             return
+        await _safe_answer_callback(query)
         context.user_data["awaiting"] = "post_count"
         await query.edit_message_text(
             "🔢 <b>Bugungi post soni</b>\n\nBugun nechta post joylashni xohlaysiz? 1 dan 24 gacha son yuboring.\n\nMasalan: <code>10</code>\n\nEslatma: bu sozlama faqat bugungi kun uchun amal qiladi, ertaga default jadval qaytadi.",
@@ -298,8 +338,9 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     if data == ADD_SOURCE_CALLBACK:
         if not is_admin(user_id):
-            await query.answer("Bu bo'lim faqat admin uchun.", show_alert=True)
+            await _safe_answer_callback(query, "Bu bo'lim faqat admin uchun.", show_alert=True)
             return
+        await _safe_answer_callback(query)
         context.user_data["awaiting"] = "telegram_source"
         await query.edit_message_text(
             "➕ <b>Telegram source kanal qo'shish</b>\n\nPublic kanal linki yoki username yuboring.\n\nMasalan:\n<code>https://t.me/example</code>\nyoki\n<code>@example</code>",
@@ -310,8 +351,9 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     if data == TEST_MENU_CALLBACK:
         if not is_admin(user_id):
-            await query.answer("Bu bo'lim faqat admin uchun.", show_alert=True)
+            await _safe_answer_callback(query, "Bu bo'lim faqat admin uchun.", show_alert=True)
             return
+        await _safe_answer_callback(query)
         await query.edit_message_text(
             "🧪 <b>Test post bo'limi</b>\n\nQaysi turdagi post test qilib yuborilsin?",
             reply_markup=test_menu_markup(),
@@ -319,34 +361,44 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         )
         return
 
-    if data in {TEST_LITERACY_CALLBACK, TEST_WEB_NEWS_CALLBACK, TEST_TELEGRAM_CALLBACK}:
+    if data in {TEST_LITERACY_CALLBACK, TEST_WEB_NEWS_CALLBACK, TEST_TELEGRAM_CALLBACK, TEST_SMART_CALLBACK}:
         if not is_admin(user_id):
-            await query.answer("Bu amal faqat admin uchun.", show_alert=True)
+            await _safe_answer_callback(query, "Bu amal faqat admin uchun.", show_alert=True)
             return
+        await _safe_answer_callback(query)
         post_type = data.removeprefix("test:")
         await query.edit_message_text(
             f"⏳ <b>Test post boshlandi</b>\n\nTanlangan manba: <b>{SOURCE_TYPE_LABELS.get(post_type, post_type)}</b>",
             parse_mode="HTML",
         )
-        try:
-            ok = await run_post_job(post_type, context.bot)
-        except Exception:
-            logger.exception("Test post callback failed post_type=%s", post_type)
-            ok = False
-        result_text = (
-            f"✅ <b>Test post yuborildi</b>\n\nManba: <b>{SOURCE_TYPE_LABELS.get(post_type, post_type)}</b>"
-            if ok
-            else f"⚠️ <b>Test post muvaffaqiyatsiz</b>\n\nManba: <b>{SOURCE_TYPE_LABELS.get(post_type, post_type)}</b>\nMos yangilik topilmadi yoki xatolik yuz berdi. Batafsil log Railway/terminalda ko'rinadi."
+        context.application.create_task(
+            _run_test_post_callback(query, post_type, context.bot)
         )
+        return
+
+    logger.warning("Unknown callback data received: %s", data)
+    await _safe_answer_callback(query, "Noma'lum amal. /menu ni qayta oching.", show_alert=True)
+
+
+async def _run_test_post_callback(query, post_type: str, bot) -> None:
+    try:
+        ok = await run_post_job(post_type, bot)
+    except Exception:
+        logger.exception("Test post callback failed post_type=%s", post_type)
+        ok = False
+    result_text = (
+        f"✅ <b>Test post yuborildi</b>\n\nManba: <b>{SOURCE_TYPE_LABELS.get(post_type, post_type)}</b>"
+        if ok
+        else f"⚠️ <b>Test post muvaffaqiyatsiz</b>\n\nManba: <b>{SOURCE_TYPE_LABELS.get(post_type, post_type)}</b>\nMos yangilik topilmadi yoki xatolik yuz berdi. Batafsil log Railway/terminalda ko'rinadi."
+    )
+    try:
         await query.edit_message_text(
             result_text,
             reply_markup=back_markup(),
             parse_mode="HTML",
         )
-        return
-
-    logger.warning("Unknown callback data received: %s", data)
-    await query.answer("Noma'lum amal. /menu ni qayta oching.", show_alert=True)
+    except TelegramError as exc:
+        logger.warning("Test post result message could not be updated post_type=%s error=%s", post_type, exc)
 
 
 async def admin_text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -397,6 +449,16 @@ async def admin_text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
 
 
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    error = context.error
+    if isinstance(error, BadRequest):
+        message = str(error).lower()
+        if "query is too old" in message or "query id is invalid" in message:
+            logger.info("Ignored expired Telegram callback query: %s", error)
+            return
+    logger.exception("Unhandled Telegram update error", exc_info=error)
+
+
 def build_application() -> Application:
     app = ApplicationBuilder().token(BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start_command))
@@ -407,6 +469,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("test", test_command))
     app.add_handler(CallbackQueryHandler(menu_callback, pattern="^(menu:|test:)"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, admin_text_handler))
+    app.add_error_handler(error_handler)
     return app
 
 

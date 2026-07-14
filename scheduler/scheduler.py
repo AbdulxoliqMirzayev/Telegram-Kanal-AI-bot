@@ -13,7 +13,9 @@ from telegram.error import Forbidden, TelegramError
 
 from config import (
     CHANNEL_IDS,
+    DAILY_POST_COUNT,
     POST_SCHEDULE,
+    RANDOMIZE_DAILY_POST_SCHEDULE,
     REQUIRE_IMAGE_FOR_POSTS,
     TIMEZONE,
     build_default_post_schedule,
@@ -30,6 +32,7 @@ SOURCE_LABELS = {
     "literacy": "📘 Moliyaviy savodxonlik",
     "web_news": "🌐 Web yangilik",
     "telegram": "📣 Telegram kanallar",
+    "smart": "🧠 Smart tanlov",
 }
 
 
@@ -113,6 +116,9 @@ async def run_post_job(post_type: str, bot: Bot | None = None) -> bool:
 
 async def _select_news_with_fallback(post_type: str):
     normalized_type = _normalize_post_type(post_type)
+    if normalized_type == "smart":
+        return await _select_smart_news()
+
     if normalized_type == "literacy":
         return await web_scraper.fetch_latest("literacy")
 
@@ -131,6 +137,47 @@ async def _select_news_with_fallback(post_type: str):
         "Telegram source yielded no usable news. Falling back to web news sources for this slot."
     )
     return await web_scraper.fetch_latest("web_news")
+
+
+async def _select_smart_news() -> NewsArticle | None:
+    order = _smart_source_order()
+    logger.info("Smart post source order: %s", " -> ".join(order))
+    for source_type in order:
+        news = await _fetch_direct_source(source_type)
+        if news:
+            logger.info(
+                "Smart post selected source_type=%s source=%s topic=%s title=%s",
+                source_type,
+                news.source,
+                ",".join(news.topics) or news.topic,
+                news.title_en[:80],
+            )
+            return news
+        logger.info("Smart post source_type=%s yielded no usable news.", source_type)
+    return None
+
+
+def _smart_source_order(now: datetime | None = None) -> tuple[str, str, str]:
+    tz = pytz.timezone(TIMEZONE)
+    current = now.astimezone(tz) if now else datetime.now(tz)
+    if current.weekday() >= 5:
+        return ("literacy", "web_news", "telegram")
+    orders = (
+        ("telegram", "web_news", "literacy"),
+        ("web_news", "telegram", "literacy"),
+        ("telegram", "literacy", "web_news"),
+    )
+    return orders[current.timetuple().tm_yday % len(orders)]
+
+
+async def _fetch_direct_source(source_type: str) -> NewsArticle | None:
+    if source_type == "literacy":
+        return await web_scraper.fetch_latest("literacy")
+    if source_type == "web_news":
+        return await web_scraper.fetch_latest("web_news")
+    if source_type == "telegram":
+        return await telegram_scraper.fetch_latest()
+    return None
 
 
 async def _send_to_channels(
@@ -190,12 +237,24 @@ async def _send_single_channel_post(
     except TelegramError as exc:
         if REQUIRE_IMAGE_FOR_POSTS:
             logger.warning(
-                "Media delivery failed channel=%s media_type=%s media=%s error=%s. Trying generated image fallback.",
+                "Media delivery failed channel=%s media_type=%s media=%s error=%s. Trying local download or generated image fallback.",
                 channel_id,
                 media_type,
                 media_value,
                 exc,
             )
+            if not is_local and media_type == "photo" and await image_generator.attach_remote_image(news):
+                fallback_media = _post_media(news)
+                if fallback_media[0] and fallback_media[1]:
+                    await _send_media_post(
+                        bot=bot,
+                        channel_id=channel_id,
+                        text=text,
+                        media_type=fallback_media[0],
+                        media_value=fallback_media[1],
+                        is_local=fallback_media[2],
+                    )
+                    return
             if await image_generator.ensure_post_image(news, translated, force_generated=True):
                 fallback_media = _post_media(news)
                 if fallback_media[0] and fallback_media[1]:
@@ -330,13 +389,25 @@ def _normalize_post_type(post_type: str) -> str:
         "news": "web_news",
         "telegram": "telegram",
         "tg": "telegram",
+        "smart": "smart",
+        "auto": "smart",
+        "aqlli": "smart",
     }
-    return aliases.get(normalized, "telegram")
+    return aliases.get(normalized, "smart")
 
 
 async def cleanup_job() -> None:
     deleted = await cleanup_old_records(days=30)
     logger.info("Dedup cleanup complete deleted_records=%s", deleted)
+
+
+async def daily_schedule_refresh_job(
+    scheduler: AsyncIOScheduler,
+    bot: Bot | None = None,
+) -> None:
+    if not RANDOMIZE_DAILY_POST_SCHEDULE:
+        return
+    await apply_today_schedule_override(scheduler, bot, refresh_default=True)
 
 
 def setup_scheduler(bot: Bot | None = None) -> AsyncIOScheduler:
@@ -350,6 +421,16 @@ def setup_scheduler(bot: Bot | None = None) -> AsyncIOScheduler:
         coalesce=True,
         max_instances=1,
     )
+    if RANDOMIZE_DAILY_POST_SCHEDULE:
+        scheduler.add_job(
+            daily_schedule_refresh_job,
+            CronTrigger(hour=0, minute=5),
+            args=[scheduler, bot],
+            id="refresh_daily_post_schedule",
+            replace_existing=True,
+            coalesce=True,
+            max_instances=1,
+        )
     return scheduler
 
 
@@ -376,11 +457,18 @@ async def apply_today_schedule_override(
     scheduler: AsyncIOScheduler,
     bot: Bot | None = None,
     count: int | None = None,
+    *,
+    refresh_default: bool = False,
 ) -> list[tuple[str, str]]:
     global ACTIVE_POST_SCHEDULE
     if count is None:
         count = await get_today_post_override(TIMEZONE)
-    ACTIVE_POST_SCHEDULE = generate_post_schedule(count) if count else list(POST_SCHEDULE)
+    if count:
+        ACTIVE_POST_SCHEDULE = generate_post_schedule(count)
+    elif refresh_default and RANDOMIZE_DAILY_POST_SCHEDULE:
+        ACTIVE_POST_SCHEDULE = generate_post_schedule(DAILY_POST_COUNT)
+    else:
+        ACTIVE_POST_SCHEDULE = list(POST_SCHEDULE)
 
     for job in list(scheduler.get_jobs()):
         if job.id.startswith("post_"):
@@ -423,9 +511,9 @@ def format_schedule_message() -> str:
         [
             "",
             f"✅ Bugungi reja: {len(ACTIVE_POST_SCHEDULE)} ta post",
-            "🔁 Default: ertalab/kechqurun savodxonlik, 1 web news, qolganlari Telegram news",
+            "🔁 Smart: manbalarni kun va mavjud kontentga qarab tanlaydi",
             "🖼 Rasm har bir post uchun majburiy; source rasm bo'lmasa OpenAI tabiiy foto yaratadi",
-            "📌 Savodxonlik postlarida xulosa, news postlarda bozor ta'siri yoziladi",
+            "📌 Har bir postda UZ/RU qisqa xulosa yoziladi",
             "🚫 Duplicate va trading signal/forex mavzulari bloklanadi",
         ]
     )

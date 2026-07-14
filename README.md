@@ -1,10 +1,11 @@
 # Telegram Financial News Auto-Post Bot
 
-Async Telegram bot for short Uzbek financial posts. By default it posts 5 times per day: 2 financial literacy lessons, 1 web-sourced financial news item, and 2 latest Telegram-channel news items.
+Async Telegram bot for short Uzbek/Russian financial posts. By default it posts 5 times per day: 2 random financial literacy lessons, 1 web-sourced financial news item, and 2 latest Telegram-channel news items.
 
 ## Features
 
 - 5 default daily posts in `Asia/Tashkent`, configurable with `DAILY_POST_COUNT`
+- Bilingual `UZ`/`RU` post format with short conclusions in both languages
 - Separate web sources for financial literacy and regular financial/economic news
 - Public Telegram channel scraping without login code by default
 - Optional Telethon session mode with `USE_TELETHON=true`
@@ -14,7 +15,7 @@ Async Telegram bot for short Uzbek financial posts. By default it posts 5 times 
 - Telegram posts do not show source links in the public channel post
 - Topic filtering before translation to reduce API usage
 - SQLite deduplication with 30-day cleanup
-- Faithful OpenAI translation via `gpt-4o-mini` when `OPENAI_API_KEY` is set
+- Faithful OpenAI translation via `gpt-5.5` when `OPENAI_API_KEY` is set
 - Google Translate fallback via `deep-translator`
 - Button menu with `/start` or `/menu`
 - `/status` command for today's count and next scheduled post
@@ -40,14 +41,14 @@ Required variables:
 
 Source variables:
 
-- `DAILY_POST_COUNT`: default `5`; used to auto-build the daily schedule.
+- `DAILY_POST_COUNT`: default `5`; used to auto-build a daily random schedule with 2 financial literacy slots.
 - `POST_SCHEDULE`: optional exact override. Types: `literacy`, `web_news`, `telegram`.
 - `TELEGRAM_SOURCE_CHANNELS`: Telegram usernames or links, comma-separated.
 - `NEWS_WEB_SOURCE_URLS`: regular financial/economic news pages or RSS feeds.
 - `FINANCIAL_LITERACY_WEB_SOURCE_URLS`: financial literacy pages.
 - `GENERATE_IMAGE_IF_MISSING`: default `true`; generates a topic image with OpenAI when source media is missing.
 - `REQUIRE_IMAGE_FOR_POSTS`: default `true`; skips text-only posting if no usable image is available.
-- `OPENAI_IMAGE_MODEL`: default `dall-e-3`.
+- `OPENAI_IMAGE_MODEL`: default `gpt-image-2`.
 
 Recommended variables:
 
